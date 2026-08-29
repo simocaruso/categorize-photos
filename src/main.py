@@ -21,10 +21,14 @@ Usage:
   python photo_sorter.py --input /path/to/photos --output /path/to/sorted
 
   # Optionally, pre-define categories from a text file (one folder name per
-  # line). Each line becomes a folder in the output folder, and the first 9
-  # are bound to keys 1-9 in the order they appear:
+  # line). Each line becomes a folder in the output folder, and up to the
+  # first 9 (sorted alphabetically) are bound to keys 1-9:
   python photo_sorter.py --input /path/to/photos --output /path/to/sorted \
       --categories categories.txt
+
+  # Copy images into category folders instead of moving them, leaving the
+  # originals in place:
+  python photo_sorter.py --input /path/to/photos --output /path/to/sorted --copy
 """
 
 import argparse
@@ -110,7 +114,8 @@ def get_image_date_text(path: Path) -> str:
 
 
 class PhotoSorter(tk.Tk):
-    def __init__(self, input_folder: Path, output_folder: Path, categories_file: Path = None):
+    def __init__(self, input_folder: Path, output_folder: Path, categories_file: Path = None,
+                 copy: bool = False):
         super().__init__()
         self.title("Photo Sorter")
         self.geometry("1100x800")
@@ -120,6 +125,7 @@ class PhotoSorter(tk.Tk):
         self.output_folder = output_folder
         self.output_folder.mkdir(parents=True, exist_ok=True)
         self.categories_file = categories_file
+        self.copy = copy
         self._startup_message = None
 
         self.images = find_images(input_folder)
@@ -438,15 +444,20 @@ class PhotoSorter(tk.Tk):
         dest = self._unique_destination(dest)
 
         try:
-            shutil.move(str(path), str(dest))
+            if self.copy:
+                shutil.copy2(str(path), str(dest))
+            else:
+                shutil.move(str(path), str(dest))
         except Exception as e:
-            messagebox.showerror("Move failed", f"Could not move {path.name}:\n{e}")
+            action = "copy" if self.copy else "move"
+            messagebox.showerror(f"{action.capitalize()} failed", f"Could not {action} {path.name}:\n{e}")
             return
 
         self.moved_count += 1
         self.move_timestamps.append(time.time())
         del self.images[self.index]
-        self._log(f"Moved '{path.name}' \u2192 {target_folder.name}/")
+        verb = "Copied" if self.copy else "Moved"
+        self._log(f"{verb} '{path.name}' \u2192 {target_folder.name}/")
         self._show_current_image()
 
     @staticmethod
@@ -569,6 +580,11 @@ def main():
              "folder inside the output folder, and the first 9 are bound to keys 1-9 "
              "in the order they appear in the file."
     )
+    parser.add_argument(
+        "--copy", action="store_true",
+        help="Copy images into category folders instead of moving them, leaving the "
+             "originals in place in the input folder."
+    )
     args = parser.parse_args()
 
     input_folder = Path(args.input).expanduser().resolve()
@@ -583,7 +599,7 @@ def main():
         print(f"Categories file does not exist: {categories_file}")
         sys.exit(1)
 
-    app = PhotoSorter(input_folder, output_folder, categories_file)
+    app = PhotoSorter(input_folder, output_folder, categories_file, copy=args.copy)
     if app.total_images == 0:
         messagebox.showinfo("No images found", f"No images were found in {input_folder}")
     app.mainloop()

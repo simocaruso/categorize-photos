@@ -32,6 +32,13 @@ line). Each line becomes a folder in the output folder, and up to the first 9
 python src/main.py --input /path/to/photos --output /path/to/sorted --categories categories.txt
 ```
 
+By default, images are moved out of the input folder. Pass `--copy` to copy
+them into category folders instead, leaving the originals in place:
+
+```
+python src/main.py --input /path/to/photos --output /path/to/sorted --copy
+```
+
 ### Controls
 
 | Key | Action |

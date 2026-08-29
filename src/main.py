@@ -55,13 +55,18 @@ RATE_WINDOW = 10  # number of recent moves used to compute the "recent rate"
 
 
 def find_images(input_folder: Path):
-    """Recursively collect image file paths, sorted for a stable order."""
+    """Recursively collect image file paths, folder by folder (folders
+    visited in alphabetical order), sorted by creation date within each
+    folder. Date order is local to each folder, not global across folders."""
     images = []
-    for root, _dirs, files in os.walk(input_folder):
-        for f in files:
-            if Path(f).suffix.lower() in IMAGE_EXTENSIONS:
-                images.append(Path(root) / f)
-    images.sort()
+    for root, dirs, files in os.walk(input_folder):
+        dirs.sort(key=str.lower)
+        folder_images = [
+            Path(root) / f for f in files
+            if Path(f).suffix.lower() in IMAGE_EXTENSIONS
+        ]
+        folder_images.sort(key=get_image_sort_key)
+        images.extend(folder_images)
     return images
 
 
@@ -111,6 +116,29 @@ def get_image_date_text(path: Path) -> str:
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime)) + " (file date)"
     except Exception:
         return "unknown"
+
+
+def get_image_sort_key(path: Path) -> float:
+    """Best-effort creation timestamp for sorting: EXIF date if present,
+    otherwise the file's modification time on disk."""
+    try:
+        with Image.open(path) as img:
+            exif = img.getexif()
+            if exif:
+                for tag_id in _EXIF_DATE_TAGS:
+                    raw = exif.get(tag_id)
+                    if raw:
+                        try:
+                            return time.mktime(time.strptime(raw, "%Y:%m:%d %H:%M:%S"))
+                        except ValueError:
+                            pass
+    except Exception:
+        pass
+
+    try:
+        return path.stat().st_mtime
+    except Exception:
+        return 0.0
 
 
 class PhotoSorter(tk.Tk):

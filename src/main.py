@@ -52,22 +52,23 @@ IMAGE_EXTENSIONS = {
 }
 
 RATE_WINDOW = 10  # number of recent moves used to compute the "recent rate"
+FOLDER_QUEUE_MIN = 30  # keep at least this many images buffered ahead
 
 
-def find_images(input_folder: Path):
-    """Recursively collect image file paths, folder by folder (folders
-    visited in alphabetical order), sorted by creation date within each
-    folder. Date order is local to each folder, not global across folders."""
-    images = []
+def list_image_folders(input_folder: Path):
+    """Cheaply walk the input folder, without opening any image files, and
+    return one (folder_path, [image_paths]) entry per folder that contains
+    images, in traversal order (subfolders visited alphabetically)."""
+    folders = []
     for root, dirs, files in os.walk(input_folder):
         dirs.sort(key=str.lower)
-        folder_images = [
+        images = [
             Path(root) / f for f in files
             if Path(f).suffix.lower() in IMAGE_EXTENSIONS
         ]
-        folder_images.sort(key=get_image_sort_key)
-        images.extend(folder_images)
-    return images
+        if images:
+            folders.append((Path(root), images))
+    return folders
 
 
 def list_subfolders(folder: Path):
@@ -156,8 +157,9 @@ class PhotoSorter(tk.Tk):
         self.copy = copy
         self._startup_message = None
 
-        self.images = find_images(input_folder)
-        self.total_images = len(self.images)
+        self._pending_folders = deque(list_image_folders(input_folder))
+        self.total_images = sum(len(paths) for _, paths in self._pending_folders)
+        self.images = []
         self.index = 0
         self.moved_count = 0
         self.current_photo_ref = None  # keep references so Tk doesn't GC them
@@ -170,6 +172,8 @@ class PhotoSorter(tk.Tk):
         # bindings: {1: Path, 2: Path, ...}
         self.bindings = {}
         self._init_bindings()
+
+        self._fill_queue()
 
         self._build_ui()
         self._bind_keys()
@@ -364,7 +368,7 @@ class PhotoSorter(tk.Tk):
         rel_folder = rel_path.parent if str(rel_path.parent) != "." else Path("(root)")
 
         self.info_label.configure(
-            text=f"Remaining: {len(self.images)} images   "
+            text=f"Remaining: {self.total_images - self.moved_count} images   "
                  f"({self.moved_count} moved so far)   \u2014 {path.name}"
         )
         self.folder_label.configure(text=f"Subfolder: {rel_folder}")
@@ -421,7 +425,7 @@ class PhotoSorter(tk.Tk):
         else:
             recent_text = "\u2014/min recent"
 
-        remaining = len(self.images)
+        remaining = self.total_images - self.moved_count
         # Prefer the recent rate for the estimate (more responsive to how fast
         # you're going right now); fall back to the overall rate.
         effective_rate = recent_rate if recent_rate else overall_rate
@@ -484,6 +488,7 @@ class PhotoSorter(tk.Tk):
         self.moved_count += 1
         self.move_timestamps.append(time.time())
         del self.images[self.index]
+        self._fill_queue()
         verb = "Copied" if self.copy else "Moved"
         self._log(f"{verb} '{path.name}' \u2192 {target_folder.name}/")
         self._show_current_image()
@@ -501,8 +506,20 @@ class PhotoSorter(tk.Tk):
                 return candidate
             counter += 1
 
+    def _fill_queue(self):
+        """Load more folders (each sorted by date within itself) into
+        self.images until FOLDER_QUEUE_MIN images are buffered ahead of the
+        current index, or there are no more folders left to load."""
+        ahead = len(self.images) - self.index
+        while ahead < FOLDER_QUEUE_MIN and self._pending_folders:
+            _folder, paths = self._pending_folders.popleft()
+            self.images.extend(sorted(paths, key=get_image_sort_key))
+            ahead = len(self.images) - self.index
+
     def _skip(self, direction):
         new_index = self.index + direction
+        if new_index > self.index:
+            self._fill_queue()
         if 0 <= new_index <= len(self.images):
             self.index = new_index
             self._show_current_image()
